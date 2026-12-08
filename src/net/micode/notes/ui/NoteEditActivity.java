@@ -193,8 +193,15 @@ public class NoteEditActivity extends Activity implements OnClickListener,
              * Starting from the searched result
              */
             if (intent.hasExtra(SearchManager.EXTRA_DATA_KEY)) {
-                noteId = Long.parseLong(intent.getStringExtra(SearchManager.EXTRA_DATA_KEY));
-                mUserQuery = intent.getStringExtra(SearchManager.USER_QUERY);
+                // 搜索结果传来的 id 属于外部输入，格式非法时不能让解析异常导致崩溃
+                String dataKey = intent.getStringExtra(SearchManager.EXTRA_DATA_KEY);
+                try {
+                    noteId = Long.parseLong(dataKey);
+                    mUserQuery = intent.getStringExtra(SearchManager.USER_QUERY);
+                } catch (NumberFormatException e) {
+                    Log.e(TAG, "Invalid note id from search: " + dataKey);
+                    noteId = 0; // 交给下面的“便签不存在”分支处理
+                }
             }
 
             if (!DataUtils.visibleInNoteDatabase(getContentResolver(), noteId, Notes.TYPE_NOTE)) {
