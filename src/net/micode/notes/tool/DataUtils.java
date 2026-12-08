@@ -166,18 +166,16 @@ public class DataUtils {
 
         // 游标为 null 表示查询失败，此时 count 保持 0
         int count = 0;
-        if(cursor != null) {
-            // 注意：关闭游标的 finally 只在 moveToFirst() 为真时才会执行，
-            // 若结果集为空则游标不会关闭，存在句柄泄漏风险（此处只标注，不改代码）。
-            if(cursor.moveToFirst()) {
-                try {
+        if (cursor != null) {
+            // 关闭游标放在最外层 finally：结果集为空时也会走到，避免句柄泄漏
+            try {
+                if (cursor.moveToFirst()) {
                     count = cursor.getInt(0);
-                } catch (IndexOutOfBoundsException e) {
-                    Log.e(TAG, "get folder count failed:" + e.toString());
-                // 无论取值是否越界都在 finally 中关闭游标，保证正常路径不泄漏
-                } finally {
-                    cursor.close();
                 }
+            } catch (IndexOutOfBoundsException e) {
+                Log.e(TAG, "get folder count failed:" + e.toString());
+            } finally {
+                cursor.close();
             }
         }
         return count;
@@ -314,11 +312,13 @@ public class DataUtils {
                 new String [] { String.valueOf(noteId), CallNote.CONTENT_ITEM_TYPE },
                 null);
 
-        // 注意：条件写在 if 里，moveToFirst() 为假时游标会被漏关
-        if (cursor != null && cursor.moveToFirst()) {
+        // 关闭游标放在最外层 finally：结果集为空时也会走到，避免句柄泄漏
+        if (cursor != null) {
             try {
-                // 第 0 列就是查询投影中的 PHONE_NUMBER
-                return cursor.getString(0);
+                if (cursor.moveToFirst()) {
+                    // 第 0 列就是查询投影中的 PHONE_NUMBER
+                    return cursor.getString(0);
+                }
             } catch (IndexOutOfBoundsException e) {
                 Log.e(TAG, "Get call number fails " + e.toString());
             } finally {
