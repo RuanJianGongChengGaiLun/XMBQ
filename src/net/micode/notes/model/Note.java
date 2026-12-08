@@ -324,7 +324,7 @@ public class Note {
          *
          * @param context 用于获取 ContentResolver
          * @param noteId 所属便签的 note 表主键，必须大于 0
-         * @return 成功时返回该便签的 note uri；失败或没有 update 操作时返回 null
+         * @return 成功时返回该便签的 note uri；写入失败或本次没有任何 data 变更时返回 null
          * @throws IllegalArgumentException 当 noteId <= 0 时抛出
          */
         Uri pushIntoContentResolver(Context context, long noteId) {
@@ -338,6 +338,8 @@ public class Note {
             // 只收集 update 操作，insert 走同步调用
             ArrayList<ContentProviderOperation> operationList = new ArrayList<ContentProviderOperation>();
             ContentProviderOperation.Builder builder = null;
+            // 记录本次是否已成功插入过 data 行：只有 insert 时也应返回成功
+            boolean inserted = false;
 
             if(mTextDataValues.size() > 0) { // 有 text 增量才处理，避免无谓的数据库操作
                 mTextDataValues.put(DataColumns.NOTE_ID, noteId); // data 表用 NOTE_ID 关联所属便签
@@ -346,7 +348,12 @@ public class Note {
                     mTextDataValues.put(DataColumns.MIME_TYPE, TextNote.CONTENT_ITEM_TYPE);
                     Uri uri = context.getContentResolver().insert(Notes.CONTENT_DATA_URI,
                             mTextDataValues); // 直接 insert，新增记录必须立即拿到主键
-                    try { // 注意：只捕获数字格式异常，uri 为 null 时会抛 NPE
+                    if (uri == null) { // Provider 返回 null 表示插入失败，不能继续解析主键
+                        Log.e(TAG, "Insert new text data fail with noteId" + noteId);
+                        mTextDataValues.clear(); // 插入失败则清空缓存，避免脏数据残留
+                        return null;
+                    }
+                    try {
                         // 从返回 uri 解析新主键，路径第 2 段为 data 表 id
                         setTextDataId(Long.valueOf(uri.getPathSegments().get(1)));
                     } catch (NumberFormatException e) {
@@ -354,6 +361,7 @@ public class Note {
                         mTextDataValues.clear(); // 插入失败则清空缓存，避免脏数据残留
                         return null;
                     }
+                    inserted = true; // 该行已落库，即使没有 update 操作也算写入成功
                 } else { // 已有主键：走 update，多个 update 汇总后批量提交
                     builder = ContentProviderOperation.newUpdate(ContentUris.withAppendedId(
                             Notes.CONTENT_DATA_URI, mTextDataId));
@@ -370,6 +378,11 @@ public class Note {
                     mCallDataValues.put(DataColumns.MIME_TYPE, CallNote.CONTENT_ITEM_TYPE);
                     Uri uri = context.getContentResolver().insert(Notes.CONTENT_DATA_URI,
                             mCallDataValues);
+                    if (uri == null) { // Provider 返回 null 表示插入失败，不能继续解析主键
+                        Log.e(TAG, "Insert new call data fail with noteId" + noteId);
+                        mCallDataValues.clear(); // 插入失败同样清空缓存并返回失败
+                        return null;
+                    }
                     try {
                         // 新插入的通话记录回填主键
                         setCallDataId(Long.valueOf(uri.getPathSegments().get(1)));
@@ -378,6 +391,7 @@ public class Note {
                         mCallDataValues.clear(); // 解析失败同样清空缓存并返回失败
                         return null;
                     }
+                    inserted = true; // 该行已落库，即使没有 update 操作也算写入成功
                 } else {
                     // 已有主键：构造 update 操作
                     builder = ContentProviderOperation.newUpdate(ContentUris.withAppendedId(
@@ -403,7 +417,8 @@ public class Note {
                     return null;
                 }
             }
-            return null; // 注意：只有 insert 时 operationList 为空，返回 null 会被当成失败
+            // 只有 insert 时 operationList 为空，此时 data 已经落库，同样返回成功
+            return inserted ? ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, noteId) : null;
         }
     }
 }
