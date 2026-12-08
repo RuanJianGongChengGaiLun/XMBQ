@@ -388,11 +388,30 @@ public class NotesProvider extends ContentProvider {
      * 手工拼接 UPDATE 语句并把目标行的 version 列加 1。
      *
      * @param id 目标行 id；<=0 表示不按 id 限定，只用 selection 圈定范围
-     * @param selection 附加条件
-     * @param selectionArgs 条件参数，按顺序替换条件中的 ? 占位符
+     * @param selection 附加条件，其中的 ? 由 selectionArgs 按顺序绑定
+     * @param selectionArgs 条件参数；为 null 时视为空数组
      * 副作用：execSQL 直接写库，绕过 ContentProvider 的返回值与通知机制。
      */
     private void increaseNoteVersion(long id, String selection, String[] selectionArgs) {
+        String[] args = (selectionArgs == null) ? new String[0] : selectionArgs;
+        boolean hasSelection = !TextUtils.isEmpty(selection);
+
+        // update() 是外部应用也能调用的入口：占位符与实参个数对不上时交给 SQLite 会抛异常，
+        // 这里放弃本次自增并记录日志，避免调用方崩溃。
+        if (hasSelection) {
+            int placeholders = 0;
+            for (int i = 0; i < selection.length(); i++) {
+                if (selection.charAt(i) == '?') {
+                    placeholders++;
+                }
+            }
+            if (placeholders != args.length) {
+                Log.e(TAG, "Skip version increase: selection has " + placeholders
+                        + " placeholders but " + args.length + " args");
+                return;
+            }
+        }
+
         // 预估容量 120，减少 StringBuilder 扩容次数。
         StringBuilder sql = new StringBuilder(120);
         // 拼出 "UPDATE note SET version=version+1"：用列引用自增，避免读改写竞态。
@@ -403,24 +422,29 @@ public class NotesProvider extends ContentProvider {
         sql.append("=" + NoteColumns.VERSION + "+1 ");
 
         // 只有存在 id 或 selection 时才需要 WHERE，否则会误更新整张表。
-        if (id > 0 || !TextUtils.isEmpty(selection)) {
+        if (id > 0 || hasSelection) {
             sql.append(" WHERE ");
         }
         if (id > 0) {
-            sql.append(NoteColumns.ID + "=" + String.valueOf(id));
+            // id 同样用占位符绑定，实参按占位符出现顺序拼接
+            sql.append(NoteColumns.ID + "=?");
         }
-        if (!TextUtils.isEmpty(selection)) {
-            String selectString = id > 0 ? parseSelection(selection) : selection;
-            // execSQL 不支持绑定参数，这里手工把 ? 逐个替换成实参；
-            // 注意实参中的引号与 % 不会被转义，只能用于内部可控的条件。
-            for (String args : selectionArgs) {
-                selectString = selectString.replaceFirst("\\?", args);
-            }
-            sql.append(selectString);
+        if (hasSelection) {
+            sql.append(id > 0 ? parseSelection(selection) : selection);
+        }
+
+        // 实参统一交给 SQLite 绑定，避免手工替换带来的注入与转义问题
+        Object[] bindArgs;
+        if (id > 0) {
+            bindArgs = new Object[args.length + 1];
+            bindArgs[0] = id;
+            System.arraycopy(args, 0, bindArgs, 1, args.length);
+        } else {
+            bindArgs = args;
         }
 
         // 该语句不会触发 notifyChange，调用方需自行通知观察者。
-        mHelper.getWritableDatabase().execSQL(sql.toString());
+        mHelper.getWritableDatabase().execSQL(sql.toString(), bindArgs);
     }
 
     /**
