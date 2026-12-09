@@ -132,6 +132,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
 
     private View mNoteEditorPanel;
 
+    private ImageView mPinIcon;
+
     private WorkingNote mWorkingNote;
 
     private SharedPreferences mSharedPrefs;
@@ -300,6 +302,14 @@ public class NoteEditActivity extends Activity implements OnClickListener,
          * is not ready
          */
         showAlertHeader();
+        updatePinHeader();
+    }
+
+    /**
+     * 按当前便签的置顶状态刷新标题栏图钉。
+     */
+    private void updatePinHeader() {
+        mPinIcon.setVisibility(mWorkingNote.isPinned() ? View.VISIBLE : View.GONE);
     }
 
     private void showAlertHeader() {
@@ -402,6 +412,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             mFontSizeId = ResourceParser.BG_DEFAULT_FONT_SIZE;
         }
         mEditTextList = (LinearLayout) findViewById(R.id.note_edit_list);
+        mPinIcon = (ImageView) findViewById(R.id.iv_pin_icon);
     }
 
     @Override
@@ -437,7 +448,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         if (id == R.id.btn_set_bg_color) {
             mNoteBgColorSelector.setVisibility(View.VISIBLE);
             findViewById(sBgSelectorSelectionMap.get(mWorkingNote.getBgColorId())).setVisibility(
-                    -                    View.VISIBLE);
+                    View.VISIBLE);
         } else if (sBgSelectorBtnsMap.containsKey(id)) {
             findViewById(sBgSelectorSelectionMap.get(mWorkingNote.getBgColorId())).setVisibility(
                     View.GONE);
@@ -509,6 +520,10 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else {
             menu.findItem(R.id.menu_delete_remind).setVisible(false);
         }
+        MenuItem pinItem = menu.findItem(R.id.menu_pin);
+        if (pinItem != null) {
+            pinItem.setTitle(mWorkingNote.isPinned() ? R.string.menu_unpin : R.string.menu_pin);
+        }
         return true;
     }
 
@@ -546,6 +561,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             setReminder();
         } else if (itemId == R.id.menu_delete_remind) {
             mWorkingNote.setAlertDate(0, false);
+        } else if (itemId == R.id.menu_pin) {
+            mWorkingNote.setPinned(!mWorkingNote.isPinned());
+            updatePinHeader();
+            Toast.makeText(this, mWorkingNote.isPinned() ? R.string.note_pinned
+                    : R.string.note_unpinned, Toast.LENGTH_SHORT).show();
         }
         return true;
     }
@@ -583,30 +603,23 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         startActivity(intent);
     }
 
+    /**
+     * 删除当前便签：统一移入回收站，由列表进入回收站后再恢复或彻底删除。
+     */
     private void deleteCurrentNote() {
         if (mWorkingNote.existInDatabase()) {
             HashSet<Long> ids = new HashSet<Long>();
             long id = mWorkingNote.getNoteId();
             if (id != Notes.ID_ROOT_FOLDER) {
                 ids.add(id);
+                if (!DataUtils.moveNotesToTrash(getContentResolver(), ids)) {
+                    Log.e(TAG, "Move note to trash error");
+                }
             } else {
                 Log.d(TAG, "Wrong note id, should not happen");
             }
-            if (!isSyncMode()) {
-                if (!DataUtils.batchDeleteNotes(getContentResolver(), ids)) {
-                    Log.e(TAG, "Delete Note error");
-                }
-            } else {
-                if (!DataUtils.batchMoveToFolder(getContentResolver(), ids, Notes.ID_TRASH_FOLER)) {
-                    Log.e(TAG, "Move notes to trash folder error, should not happens");
-                }
-            }
         }
         mWorkingNote.markDeleted(true);
-    }
-
-    private boolean isSyncMode() {
-        return NotesPreferenceActivity.getSyncAccountName(this).trim().length() > 0;
     }
 
     public void onClockAlertChanged(long date, boolean set) {

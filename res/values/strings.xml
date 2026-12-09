@@ -48,6 +48,14 @@
     <string name="menu_search">Search</string>
     <string name="menu_delete">Delete</string>
     <string name="menu_move">Move to folder</string>
+    <string name="menu_pin">Pin to top</string>
+    <string name="menu_unpin">Unpin</string>
+    <string name="note_pinned">Pinned to top</string>
+    <string name="note_unpinned">Unpinned</string>
+    <string name="trash_folder_name">Recycle bin</string>
+    <string name="menu_restore">Restore</string>
+    <string name="menu_delete_forever">Delete permanently</string>
+    <string name="menu_empty_trash">Empty recycle bin</string>
     <string name="menu_select_title">%d selected</string>
     <string name="menu_select_none">Nothing selected, the operation is invalid</string>
     <string name="menu_select_all">Select all</string>
@@ -72,8 +80,18 @@
     <string name="info_note_enter_desktop">Note added to home</string>
     <string name="alert_message_delete_folder">Confirm to delete folder and its notes?</string>
     <string name="alert_title_delete">Delete selected notes</string>
-    <string name="alert_message_delete_notes">Confirm to delete the selected %d notes?</string>
-    <string name="alert_message_delete_note">Confirm to delete this note?</string>
+    <string name="alert_message_delete_notes">Move the selected %1$d notes to the recycle bin?</string>
+    <string name="alert_message_delete_note">Move this note to the recycle bin?</string>
+    <string name="alert_title_delete_forever">Delete permanently</string>
+    <string name="alert_message_delete_forever">Permanently delete the selected %1$d notes?</string>
+    <string name="alert_title_empty_trash">Empty recycle bin</string>
+    <string name="alert_message_empty_trash">Permanently delete all %1$d notes in the recycle bin?</string>
+    <string name="info_notes_moved_to_trash">Moved %1$d notes to the recycle bin</string>
+    <string name="info_notes_restored">Restored %1$d notes</string>
+    <string name="info_notes_deleted">Permanently deleted %1$d notes</string>
+    <string name="info_trash_emptied">Recycle bin emptied (%1$d notes)</string>
+    <string name="info_trash_already_empty">Recycle bin is already empty</string>
+    <string name="error_operation_failed">Operation failed, please try again</string>
     <string name="format_move_notes_to_folder">Have moved selected %1$d notes to %2$s folder</string>
     <!-- Error information -->
     <string name="error_sdcard_unmounted">SD card busy, not available now</string>

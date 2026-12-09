@@ -68,6 +68,8 @@ public class WorkingNote {
 
     private boolean mIsDeleted; // 删除标记：true 时 saveNote 直接放弃保存
 
+    private boolean mPinned; // 置顶标记，对应 note 表 IS_PINNED 列
+
     // 设置变更回调，可为 null（无界面监听时）
     private NoteSettingChangedListener mNoteSettingStatusListener;
 
@@ -94,7 +96,8 @@ public class WorkingNote {
             NoteColumns.BG_COLOR_ID,
             NoteColumns.WIDGET_ID,
             NoteColumns.WIDGET_TYPE,
-            NoteColumns.MODIFIED_DATE
+            NoteColumns.MODIFIED_DATE,
+            NoteColumns.IS_PINNED
     };
 
     // 以下索引对应 DATA_PROJECTION 的下标：0=ID，1=CONTENT，2=MIME_TYPE，
@@ -120,6 +123,8 @@ public class WorkingNote {
     private static final int NOTE_WIDGET_TYPE_COLUMN = 4; // 小部件类型
 
     private static final int NOTE_MODIFIED_DATE_COLUMN = 5; // 修改时间
+
+    private static final int NOTE_PINNED_COLUMN = 6; // 是否置顶
 
     // New note construct
     /**
@@ -180,6 +185,7 @@ public class WorkingNote {
                 mWidgetType = cursor.getInt(NOTE_WIDGET_TYPE_COLUMN);
                 mAlertDate = cursor.getLong(NOTE_ALERTED_DATE_COLUMN);
                 mModifiedDate = cursor.getLong(NOTE_MODIFIED_DATE_COLUMN);
+                mPinned = cursor.getInt(NOTE_PINNED_COLUMN) > 0;
             }
             cursor.close(); // 无论是否读到数据都要关闭游标，防止泄漏
         } else { // 查询失败（uri 非法或 Provider 异常）才进入此分支
@@ -420,6 +426,27 @@ public class WorkingNote {
             mWidgetId = id;
             mNote.setNoteValue(NoteColumns.WIDGET_ID, String.valueOf(mWidgetId));
         }
+    }
+
+    /**
+     * 设置置顶状态；变化时写入 note 表增量缓存，退出编辑页时统一落库。
+     *
+     * @param pinned true 表示置顶
+     */
+    public void setPinned(boolean pinned) {
+        if (pinned != mPinned) {
+            mPinned = pinned;
+            mNote.setNoteValue(NoteColumns.IS_PINNED, pinned ? "1" : "0");
+        }
+    }
+
+    /**
+     * 是否置顶。
+     *
+     * @return true 表示该便签在所属文件夹内排在最前
+     */
+    public boolean isPinned() {
+        return mPinned;
     }
 
     /**

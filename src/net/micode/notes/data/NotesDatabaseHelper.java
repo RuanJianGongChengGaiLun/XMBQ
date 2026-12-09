@@ -36,14 +36,14 @@ import net.micode.notes.data.Notes.NoteColumns;
  * 设计要点：
  * 1) notes_count 与 snippet 由触发器维护，任何写入路径结果都一致；
  * 2) 回收站只是改 parent_id，物理删除才真正删行；
- * 3) 升级按 v1→v2→v3→v4 逐级执行，最后校验版本号是否到达目标值。
+ * 3) 升级按 v1→v2→v3→v4→v5 逐级执行，最后校验版本号是否到达目标值。
  */
 public class NotesDatabaseHelper extends SQLiteOpenHelper {
     /** 数据库文件名，位于 /data/data/<包名>/databases/ 下；改名等于丢弃旧数据。 */
     private static final String DB_NAME = "note.db";
 
     /** 当前 schema 版本；改表结构必须 +1，否则 onUpgrade 不会被触发。 */
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
 
     /** 表名常量：SQL 中统一引用，避免散落的字符串字面量写错。 */
     public interface TABLE {
@@ -85,6 +85,8 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             NoteColumns.LOCAL_MODIFIED + " INTEGER NOT NULL DEFAULT 0," +
             NoteColumns.ORIGIN_PARENT_ID + " INTEGER NOT NULL DEFAULT 0," +
             NoteColumns.GTASK_ID + " TEXT NOT NULL DEFAULT ''," +
+            // v5 新增：置顶标记。默认 0，老数据升级后全部为普通排序。
+            NoteColumns.IS_PINNED + " INTEGER NOT NULL DEFAULT 0," +
             // version 列初始为 0，之后每次 update 由 NotesProvider 自增，用于同步冲突检测。
             NoteColumns.VERSION + " INTEGER NOT NULL DEFAULT 0" +
         ")";
@@ -422,34 +424,38 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
      * @param newVersion 当前代码中的 DB_VERSION
      * @throws IllegalStateException 迁移后版本仍不等于 newVersion 时抛出
      * 说明：v1→v2 重建表（丢数据），v2→v3 加 gtask_id 列与回收站，
-     * v3→v4 加 version 列；只有 v2→v3 之后需要重建触发器。
+     * v3→v4 加 version 列，v4→v5 加 is_pinned 列；只有 v2→v3 之后需要重建触发器。
      */
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         // reCreateTriggers 标记本次升级是否需要重建触发器（v3 起才引入触发器体系）。
         boolean reCreateTriggers = false;
-        // skipV2 防止 v1 升级时把 v2→v3 的迁移重复执行一遍。
-        boolean skipV2 = false;
 
-        // 用连续 if 而非 switch：每一级升级都会改写 oldVersion，必须顺序判断。
         if (oldVersion == 1) {
+            // v2 是破坏性重建，且 createNoteTable 使用当前最新建表 SQL，
+            // 重建后数据库已具备 v3/v4/v5 的全部列，不能再逐级执行 ALTER。
             upgradeToV2(db);
-            // 注意：v1 升到 v4 时这里只推进到 2，v3/v4 分支都会被跳过，
-            // 最终版本校验不通过而抛异常，属上游遗留问题，实际只在全新安装时安全。
-            skipV2 = true; // this upgrade including the upgrade from v2 to v3
-            oldVersion++;
-        }
-
-        if (oldVersion == 2 && !skipV2) {
-            upgradeToV3(db);
-            reCreateTriggers = true;
-            oldVersion++;
-        }
-
-        // v3→v4 只增加 version 列，不影响已有触发器。
-        if (oldVersion == 3) {
-            upgradeToV4(db);
-            oldVersion++;
+            oldVersion = newVersion;
+        } else {
+            // 逐级推进：每轮只处理一个版本，避免旧实现中 skipV2 导致后续分支被跳过。
+            while (oldVersion < newVersion) {
+                switch (oldVersion) {
+                    case 2:
+                        upgradeToV3(db);
+                        reCreateTriggers = true;
+                        break;
+                    case 3:
+                        upgradeToV4(db);
+                        break;
+                    case 4:
+                        upgradeToV5(db);
+                        break;
+                    default:
+                        throw new IllegalStateException("Unknown notes database version "
+                                + oldVersion);
+                }
+                oldVersion++;
+            }
         }
 
         // 触发器重建放在结构变更之后，确保触发器引用的列都已存在。
@@ -511,6 +517,17 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
     private void upgradeToV4(SQLiteDatabase db) {
         // 默认 0 表示尚未产生版本；此后每次 update 由 NotesProvider 自增。
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.VERSION
+                + " INTEGER NOT NULL DEFAULT 0");
+    }
+
+    /**
+     * 升级到 v5：为 note 表增加置顶标记，用于文件夹内置顶排序。
+     *
+     * @param db 待升级数据库
+     * 说明：旧数据默认 0（不置顶），不需要回填或重建触发器。
+     */
+    private void upgradeToV5(SQLiteDatabase db) {
+        db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.IS_PINNED
                 + " INTEGER NOT NULL DEFAULT 0");
     }
 }

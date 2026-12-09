@@ -32,7 +32,9 @@ import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.ui.NotesListAdapter.AppWidgetAttribute;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 
 
 /**
@@ -145,6 +147,202 @@ public class DataUtils {
         } catch (RemoteException e) {
             Log.e(TAG, String.format("%s: %s", e.toString(), e.getMessage()));
         // 批量操作异常
+        } catch (OperationApplicationException e) {
+            Log.e(TAG, String.format("%s: %s", e.toString(), e.getMessage()));
+        }
+        return false;
+    }
+
+    /**
+     * 把便签移入回收站（软删除）。
+     *
+     * <p>与 {@link #batchMoveToFolder} 的区别：本方法会先查出每条便签当前的
+     * parent_id，并写入 origin_parent_id，恢复时才能回到原文件夹；已经位于
+     * 回收站的便签会被跳过，避免覆盖最初的来源目录。</p>
+     *
+     * @param resolver 访问 NotesProvider 的 ContentResolver
+     * @param ids 待移入回收站的便签 id 集合
+     * @return 提交成功（或无需处理）返回 true
+     */
+    public static boolean moveNotesToTrash(ContentResolver resolver, HashSet<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return true;
+        }
+
+        // 系统文件夹使用负数 id，回收站只接收普通便签。
+        HashSet<Long> validIds = new HashSet<Long>();
+        for (Long id : ids) {
+            if (id != null && id > 0) {
+                validIds.add(id);
+            }
+        }
+        if (validIds.isEmpty()) {
+            return true;
+        }
+
+        ArrayList<String> args = new ArrayList<String>();
+        String selection = buildIdSelection(validIds, args)
+                + " AND " + NoteColumns.TYPE + "=" + Notes.TYPE_NOTE;
+
+        // 先把原父目录读出来，ContentProviderOperation 无法在 update 中引用旧值。
+        HashMap<Long, Long> parents = new HashMap<Long, Long>();
+        Cursor cursor = resolver.query(Notes.CONTENT_NOTE_URI, new String[] {
+                NoteColumns.ID, NoteColumns.PARENT_ID
+        }, selection, args.toArray(new String[args.size()]), null);
+        if (cursor == null) {
+            Log.e(TAG, "Query notes for trash failed");
+            return false;
+        }
+        try {
+            while (cursor.moveToNext()) {
+                parents.put(cursor.getLong(0), cursor.getLong(1));
+            }
+        } finally {
+            cursor.close();
+        }
+
+        ArrayList<ContentProviderOperation> operationList = new ArrayList<ContentProviderOperation>();
+        for (Map.Entry<Long, Long> entry : parents.entrySet()) {
+            long oldParent = entry.getValue();
+            if (oldParent == Notes.ID_TRASH_FOLER) {
+                continue;
+            }
+            ContentProviderOperation.Builder builder = ContentProviderOperation
+                    .newUpdate(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, entry.getKey()));
+            builder.withValue(NoteColumns.PARENT_ID, Notes.ID_TRASH_FOLER);
+            builder.withValue(NoteColumns.ORIGIN_PARENT_ID, oldParent);
+            builder.withValue(NoteColumns.LOCAL_MODIFIED, 1);
+            operationList.add(builder.build());
+        }
+        return applyOperations(resolver, operationList);
+    }
+
+    /**
+     * 从回收站恢复便签：优先回到 origin_parent_id 记录的文件夹；原文件夹
+     * 已不存在或不可用时回到根文件夹。
+     *
+     * @param resolver 访问 NotesProvider 的 ContentResolver
+     * @param ids 待恢复的便签 id 集合
+     * @return 提交成功（或无需处理）返回 true
+     */
+    public static boolean restoreNotesFromTrash(ContentResolver resolver, HashSet<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return true;
+        }
+
+        ArrayList<String> args = new ArrayList<String>();
+        String selection = buildIdSelection(ids, args)
+                + " AND " + NoteColumns.PARENT_ID + "=" + Notes.ID_TRASH_FOLER
+                + " AND " + NoteColumns.TYPE + "=" + Notes.TYPE_NOTE;
+
+        HashMap<Long, Long> origins = new HashMap<Long, Long>();
+        Cursor cursor = resolver.query(Notes.CONTENT_NOTE_URI, new String[] {
+                NoteColumns.ID, NoteColumns.ORIGIN_PARENT_ID
+        }, selection, args.toArray(new String[args.size()]), null);
+        if (cursor == null) {
+            Log.e(TAG, "Query notes for restore failed");
+            return false;
+        }
+        try {
+            while (cursor.moveToNext()) {
+                origins.put(cursor.getLong(0), cursor.getLong(1));
+            }
+        } finally {
+            cursor.close();
+        }
+
+        ArrayList<ContentProviderOperation> operationList = new ArrayList<ContentProviderOperation>();
+        for (Map.Entry<Long, Long> entry : origins.entrySet()) {
+            long target = resolveRestoreParent(resolver, entry.getValue());
+            ContentProviderOperation.Builder builder = ContentProviderOperation
+                    .newUpdate(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, entry.getKey()));
+            builder.withValue(NoteColumns.PARENT_ID, target);
+            // 恢复后清空来源标记，避免下次删除时沿用旧目录。
+            builder.withValue(NoteColumns.ORIGIN_PARENT_ID, 0);
+            builder.withValue(NoteColumns.LOCAL_MODIFIED, 1);
+            operationList.add(builder.build());
+        }
+        return applyOperations(resolver, operationList);
+    }
+
+    /**
+     * 校验恢复目标：根目录与通话记录文件夹可直接使用；用户文件夹必须仍然
+     * 可见（未删除、未在回收站）；其余情况一律回到根目录。
+     */
+    private static long resolveRestoreParent(ContentResolver resolver, long originParent) {
+        if (originParent == Notes.ID_ROOT_FOLDER
+                || originParent == Notes.ID_CALL_RECORD_FOLDER) {
+            return originParent;
+        }
+        if (originParent > 0
+                && visibleInNoteDatabase(resolver, originParent, Notes.TYPE_FOLDER)) {
+            return originParent;
+        }
+        return Notes.ID_ROOT_FOLDER;
+    }
+
+    /**
+     * 取出回收站内所有普通便签的 id，供“清空回收站”使用。
+     *
+     * @param resolver 访问 NotesProvider 的 ContentResolver
+     * @return 回收站内的便签 id 集合，永远不为 null
+     */
+    public static HashSet<Long> getTrashedNoteIds(ContentResolver resolver) {
+        HashSet<Long> ids = new HashSet<Long>();
+        Cursor cursor = resolver.query(Notes.CONTENT_NOTE_URI,
+                new String[] { NoteColumns.ID },
+                NoteColumns.PARENT_ID + "=? AND " + NoteColumns.TYPE + "=?",
+                new String[] {
+                        String.valueOf(Notes.ID_TRASH_FOLER),
+                        String.valueOf(Notes.TYPE_NOTE)
+                }, null);
+        if (cursor != null) {
+            try {
+                while (cursor.moveToNext()) {
+                    ids.add(cursor.getLong(0));
+                }
+            } finally {
+                cursor.close();
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 生成 "id IN (?,?,...)" 形式的 selection，并把参数按顺序填入 args。
+     */
+    private static String buildIdSelection(HashSet<Long> ids, ArrayList<String> args) {
+        StringBuilder selection = new StringBuilder(NoteColumns.ID + " IN (");
+        boolean first = true;
+        for (Long id : ids) {
+            if (!first) {
+                selection.append(',');
+            }
+            selection.append('?');
+            args.add(String.valueOf(id));
+            first = false;
+        }
+        selection.append(')');
+        return selection.toString();
+    }
+
+    /**
+     * 批量提交 update 操作；空列表视为成功，异常路径统一返回 false。
+     */
+    private static boolean applyOperations(ContentResolver resolver,
+            ArrayList<ContentProviderOperation> operationList) {
+        if (operationList.isEmpty()) {
+            return true;
+        }
+        try {
+            ContentProviderResult[] results = resolver.applyBatch(Notes.AUTHORITY, operationList);
+            if (results == null || results.length == 0 || results[0] == null) {
+                Log.d(TAG, "apply batch operations failed");
+                return false;
+            }
+            return true;
+        } catch (RemoteException e) {
+            Log.e(TAG, String.format("%s: %s", e.toString(), e.getMessage()));
         } catch (OperationApplicationException e) {
             Log.e(TAG, String.format("%s: %s", e.toString(), e.getMessage()));
         }
