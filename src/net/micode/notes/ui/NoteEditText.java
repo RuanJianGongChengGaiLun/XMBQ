@@ -112,9 +112,12 @@ public class NoteEditText extends EditText {
                 y += getScrollY();
 
                 Layout layout = getLayout();
-                int line = layout.getLineForVertical(y);
-                int off = layout.getOffsetForHorizontal(line, x);
-                Selection.setSelection(getText(), off);
+                // 布局尚未完成时 getLayout() 可能返回 null，此时跳过光标定位
+                if (layout != null) {
+                    int line = layout.getLineForVertical(y);
+                    int off = layout.getOffsetForHorizontal(line, x);
+                    Selection.setSelection(getText(), off);
+                }
                 break;
         }
 

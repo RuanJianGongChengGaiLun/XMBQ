@@ -4,6 +4,19 @@ gen/
 
 # Local configuration file (sdk path, etc)
 project.properties
+local.properties
+
+# Local sandbox permission-recovery records (not part of the project)
+.dsh-acl-recovery/
+
+# Local debug signing keystore used when ~/.android is not writable
+/debug.keystore
 .settings/
 .classpath
 .project
+
+# Gradle / IDE
+.gradle/
+build/
+.idea/
+*.iml
