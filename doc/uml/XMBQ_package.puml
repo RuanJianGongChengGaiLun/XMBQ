@@ -1,0 +1,17 @@
+@startuml
+skinparam packageStyle rectangle
+package "ui" as UI
+package "model" as MODEL
+package "data" as DATA
+package "tool" as TOOL
+package "gtask" as GTASK
+package "widget" as WIDGET
+UI --> MODEL : 编辑便签
+UI --> DATA : 查询/写入
+UI --> TOOL : 导出/批处理
+MODEL --> DATA : ContentResolver
+GTASK --> DATA : 读取/更新
+GTASK --> TOOL : 工具方法
+GTASK --> UI : 同步界面
+WIDGET --> DATA : 查询便签
+@enduml
