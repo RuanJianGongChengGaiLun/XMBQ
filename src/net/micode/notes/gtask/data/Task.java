@@ -32,6 +32,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 
+/**
+ * Google Tasks 远程任务模型：继承 Node 的 JSON/层级字段，补充任务完成状态和同步属性。
+ */
 public class Task extends Node {
     private static final String TAG = Task.class.getSimpleName();
 
