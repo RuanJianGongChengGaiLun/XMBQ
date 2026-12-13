@@ -1,0 +1,30 @@
+@startuml
+left to right direction
+actor "便签用户" as User
+actor "Android系统" as Android
+actor "Google Tasks服务" as GTask
+rectangle "MiCode Notes" {
+usecase "新建便签" as UC1
+usecase "编辑并保存便签" as UC2
+usecase "查看便签/文件夹" as UC3
+usecase "删除或移动便签" as UC4
+usecase "搜索便签" as UC5
+usecase "设置提醒" as UC6
+usecase "导出便签" as UC7
+usecase "同步Google Tasks" as UC8
+usecase "显示桌面小组件" as UC9
+}
+User --> UC1
+User --> UC2
+User --> UC3
+User --> UC4
+User --> UC5
+User --> UC6
+User --> UC7
+User --> UC8
+Android --> UC6
+Android --> UC9
+GTask --> UC8
+UC1 ..> UC2 : <<include>>
+UC6 ..> UC2 : <<extend>>
+@enduml
