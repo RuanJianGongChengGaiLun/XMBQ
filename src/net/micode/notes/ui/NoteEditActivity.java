@@ -72,6 +72,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
+/**
+ * 便签编辑界面：把文本/清单编辑控件的变化汇总到 WorkingNote，并在暂停时保存。
+ * 同时处理提醒、背景色、桌面小组件和从搜索结果打开便签等界面状态。
+ */
 public class NoteEditActivity extends Activity implements OnClickListener,
         NoteSettingChangedListener, OnTextViewChangeListener {
     private class HeadViewHolder {
