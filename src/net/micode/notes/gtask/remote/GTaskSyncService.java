@@ -23,6 +23,10 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.IBinder;
 
+/**
+ * Google Tasks 后台同步服务：接收同步请求，在后台线程启动 GTaskASyncTask，
+ * 完成后通过广播通知列表界面刷新状态。
+ */
 public class GTaskSyncService extends Service {
     public final static String ACTION_STRING_NAME = "sync_action_type";
 
