@@ -48,6 +48,10 @@ import java.util.Iterator;
 import java.util.Map;
 
 
+/**
+ * Google Tasks 同步协调器：在本地 SqlNote 与远程 Task 之间计算新增、更新和删除动作，
+ * 并委托 GTaskClient 执行网络请求。
+ */
 public class GTaskManager {
     private static final String TAG = GTaskManager.class.getSimpleName();
 

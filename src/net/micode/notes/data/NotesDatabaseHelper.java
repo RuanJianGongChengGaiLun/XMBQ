@@ -38,6 +38,10 @@ import net.micode.notes.data.Notes.NoteColumns;
  * 2) 回收站只是改 parent_id，物理删除才真正删行；
  * 3) 升级按 v1→v2→v3→v4 逐级执行，最后校验版本号是否到达目标值。
  */
+/**
+ * SQLite schema 管理器：创建 note/data 表及触发器，并负责数据库版本升级。
+ * NotesProvider 通过单例取得数据库连接，避免各次 CRUD 操作重复创建连接。
+ */
 public class NotesDatabaseHelper extends SQLiteOpenHelper {
     /** 数据库文件名，位于 /data/data/<包名>/databases/ 下；改名等于丢弃旧数据。 */
     private static final String DB_NAME = "note.db";

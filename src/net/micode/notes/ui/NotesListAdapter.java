@@ -31,6 +31,10 @@ import java.util.HashSet;
 import java.util.Iterator;
 
 
+/**
+ * 列表适配器：将 NotesProvider 返回的 Cursor 行映射为便签/文件夹列表项，
+ * 并维护批量选择状态及与桌面小组件相关的属性。
+ */
 public class NotesListAdapter extends CursorAdapter {
     private static final String TAG = "NotesListAdapter";
     private Context mContext;

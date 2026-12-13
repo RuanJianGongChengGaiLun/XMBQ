@@ -78,6 +78,10 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.HashSet;
 
+/**
+ * 便签主列表界面：负责文件夹/便签列表查询、导航以及批量操作的入口。
+ * 查询通过 NotesProvider 异步完成，写操作委托给 DataUtils，编辑页则通过 Intent 打开。
+ */
 public class NotesListActivity extends Activity implements OnClickListener, OnItemLongClickListener {
     private static final int FOLDER_NOTE_LIST_QUERY_TOKEN = 0;
 

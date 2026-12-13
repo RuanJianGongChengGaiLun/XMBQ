@@ -1,0 +1,64 @@
+@startuml
+skinparam classAttributeIconSize 0
+package "ui" {
+class NotesListActivity {
+-createNewNote()
+-openNode()
+-openFolder()
+-batchDelete()
+-exportNoteToText()
+}
+class NoteEditActivity {
+-createNewNote()
+-saveNote()
+-deleteCurrentNote()
+-setReminder()
+}
+}
+package "model" {
+class WorkingNote {
++createEmptyNote()
++load()
++saveNote()
++setWorkingText()
++markDeleted()
+}
+class Note {
++getNewNoteId()
++setNoteValue()
++setTextData()
++syncNote()
+}
+}
+package "data" {
+class Notes
+class NotesProvider {
++query()
++insert()
++update()
++delete()
+}
+class NotesDatabaseHelper {
++onCreate()
++onUpgrade()
+}
+}
+package "tool" {
+class DataUtils {
++batchDeleteNotes()
++batchMoveToFolder()
+}
+class BackupUtils {
++exportToText()
+}
+}
+NotesListActivity --> NoteEditActivity : starts
+NoteEditActivity --> WorkingNote : holds
+WorkingNote --> Note : holds
+Note --> NotesProvider : ContentResolver
+NotesProvider --> NotesDatabaseHelper : SQLite
+NotesProvider --> Notes : constants/URIs
+NotesListActivity --> NotesProvider : query
+NotesListActivity --> DataUtils
+NotesListActivity --> BackupUtils
+@enduml

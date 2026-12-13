@@ -38,6 +38,9 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 
 
+/**
+ * 本地便签的同步投影：从 SQLite 查询结果提取同步字段，并提供与远程 Task 比较所需的数据。
+ */
 public class SqlNote {
     private static final String TAG = SqlNote.class.getSimpleName();
 

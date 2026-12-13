@@ -61,6 +61,10 @@ import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
 
+/**
+ * Google Tasks HTTP 客户端：封装认证后的请求、任务列表读取以及任务增删改操作。
+ * 本类只处理远程协议，具体同步策略由 GTaskManager 决定。
+ */
 public class GTaskClient {
     private static final String TAG = GTaskClient.class.getSimpleName();
 
