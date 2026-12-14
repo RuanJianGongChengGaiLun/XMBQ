@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 回收站内的多选操作：恢复或彻底删除，不提供移动。 -->
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/restore"
+        android:title="@string/menu_restore"
+        android:showAsAction="always|withText" />
+
+    <item
+        android:id="@+id/delete_forever"
+        android:title="@string/menu_delete_forever"
+        android:icon="@drawable/menu_delete"
+        android:showAsAction="always|withText" />
+</menu>

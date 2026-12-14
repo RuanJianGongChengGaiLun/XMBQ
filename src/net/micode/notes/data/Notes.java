@@ -238,6 +238,15 @@ public class Notes {
         public static final String GTASK_ID = "gtask_id";
 
         /**
+         * Whether the note is pinned to the top of its folder
+         * <P> Type : INTEGER (0/1) </P>
+         *
+         * 置顶标记：1 表示在所属文件夹内排在最前，0 表示普通排序；
+         * 仅对 TYPE_NOTE 生效，文件夹忽略该列。默认 0，由 v5 升级新增。
+         */
+        public static final String IS_PINNED = "is_pinned";
+
+        /**
          * The version code
          * <P> Type : INTEGER (long) </P>
          *
