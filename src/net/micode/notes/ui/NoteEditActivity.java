@@ -524,10 +524,6 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else {
             menu.findItem(R.id.menu_delete_remind).setVisible(false);
         }
-        MenuItem pinItem = menu.findItem(R.id.menu_pin);
-        if (pinItem != null) {
-            pinItem.setTitle(mWorkingNote.isPinned() ? R.string.menu_unpin : R.string.menu_pin);
-        }
         return true;
     }
 
@@ -565,11 +561,6 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             setReminder();
         } else if (itemId == R.id.menu_delete_remind) {
             mWorkingNote.setAlertDate(0, false);
-        } else if (itemId == R.id.menu_pin) {
-            mWorkingNote.setPinned(!mWorkingNote.isPinned());
-            updatePinHeader();
-            Toast.makeText(this, mWorkingNote.isPinned() ? R.string.note_pinned
-                    : R.string.note_unpinned, Toast.LENGTH_SHORT).show();
         }
         return true;
     }
