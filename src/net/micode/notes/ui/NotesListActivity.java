@@ -92,7 +92,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     private static final String PREFERENCE_ADD_INTRODUCTION = "net.micode.notes.introduction";
 
     private enum ListEditState {
-        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER
+        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER, TRASH_FOLDER
     };
 
     private ListEditState mState;
@@ -125,11 +125,16 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     private NoteItemData mFocusNoteDataItem;
 
+    /** 长按进入多选后，部分输入设备还会补发一次点击，用它吞掉这次点击。 */
+    private boolean mSuppressClickAfterLongPress;
+
     private static final String NORMAL_SELECTION = NoteColumns.PARENT_ID + "=?";
 
     private static final String ROOT_FOLDER_SELECTION = "(" + NoteColumns.TYPE + "<>"
             + Notes.TYPE_SYSTEM + " AND " + NoteColumns.PARENT_ID + "=?)" + " OR ("
             + NoteColumns.ID + "=" + Notes.ID_CALL_RECORD_FOLDER + " AND "
+            + NoteColumns.NOTES_COUNT + ">0)" + " OR ("
+            + NoteColumns.ID + "=" + Notes.ID_TRASH_FOLER + " AND "
             + NoteColumns.NOTES_COUNT + ">0)";
 
     private final static int REQUEST_CODE_OPEN_NODE = 102;
@@ -237,18 +242,27 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         private MenuItem mMoveMenu;
 
         public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-            getMenuInflater().inflate(R.menu.note_list_options, menu);
-            menu.findItem(R.id.delete).setOnMenuItemClickListener(this);
-            mMoveMenu = menu.findItem(R.id.move);
-            if (mFocusNoteDataItem.getParentId() == Notes.ID_CALL_RECORD_FOLDER
-                    || DataUtils.getUserFolderCount(mContentResolver) == 0) {
-                mMoveMenu.setVisible(false);
+            boolean inTrash = mState == ListEditState.TRASH_FOLDER;
+            if (inTrash) {
+                getMenuInflater().inflate(R.menu.note_list_trash_options, menu);
+                menu.findItem(R.id.restore).setOnMenuItemClickListener(this);
+                menu.findItem(R.id.delete_forever).setOnMenuItemClickListener(this);
+                mMoveMenu = null;
             } else {
-                mMoveMenu.setVisible(true);
-                mMoveMenu.setOnMenuItemClickListener(this);
+                getMenuInflater().inflate(R.menu.note_list_options, menu);
+                menu.findItem(R.id.delete).setOnMenuItemClickListener(this);
+                mMoveMenu = menu.findItem(R.id.move);
+                if (mFocusNoteDataItem.getParentId() == Notes.ID_CALL_RECORD_FOLDER
+                        || DataUtils.getUserFolderCount(mContentResolver) == 0) {
+                    mMoveMenu.setVisible(false);
+                } else {
+                    mMoveMenu.setVisible(true);
+                    mMoveMenu.setOnMenuItemClickListener(this);
+                }
             }
             mActionMode = mode;
             mNotesListAdapter.setChoiceMode(true);
+            setSplitActionBarVisibility(View.VISIBLE);
             mNotesListView.setLongClickable(false);
             mAddNewNote.setVisibility(View.GONE);
 
@@ -266,7 +280,24 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 }
 
             });
+            // API 36 上 startActionMode 的 onCreateActionMode 可能在 onItemLongClick
+            // 返回后才执行，届时 setChoiceMode 会清空选择；这里按 id 重新选中长按项。
+            selectFocusedNote();
+            updateMenu();
             return true;
+        }
+
+        private void selectFocusedNote() {
+            if (mFocusNoteDataItem == null) {
+                return;
+            }
+            long focusId = mFocusNoteDataItem.getId();
+            for (int i = 0; i < mNotesListAdapter.getCount(); i++) {
+                if (mNotesListAdapter.getItemId(i) == focusId) {
+                    mNotesListAdapter.setCheckedItem(i, true);
+                    return;
+                }
+            }
         }
 
         private void updateMenu() {
@@ -299,11 +330,25 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         public void onDestroyActionMode(ActionMode mode) {
             mNotesListAdapter.setChoiceMode(false);
             mNotesListView.setLongClickable(true);
-            mAddNewNote.setVisibility(View.VISIBLE);
+            mActionMode = null;
+            // 回收站内不显示“新建便签”，退出多选时保持隐藏。
+            mAddNewNote.setVisibility(mState == ListEditState.TRASH_FOLDER
+                    ? View.GONE : View.VISIBLE);
+            invalidateOptionsMenu();
+            // 部分 Android 版本在结束 ActionMode 后仍保留底部分屏操作栏，
+            // 延迟隐藏一次；下一次进入多选时系统会重新显示。
+            mNotesListView.postDelayed(new Runnable() {
+                public void run() {
+                    setSplitActionBarVisibility(View.GONE);
+                }
+            }, 100);
         }
 
         public void finishActionMode() {
-            mActionMode.finish();
+            if (mActionMode != null) {
+                mActionMode.finish();
+                mActionMode = null;
+            }
         }
 
         public void onItemCheckedStateChanged(ActionMode mode, int position, long id,
@@ -319,28 +364,17 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 return true;
             }
 
-            switch (item.getItemId()) {
-                case R.id.delete:
-                    AlertDialog.Builder builder = new AlertDialog.Builder(NotesListActivity.this);
-                    builder.setTitle(getString(R.string.alert_title_delete));
-                    builder.setIcon(android.R.drawable.ic_dialog_alert);
-                    builder.setMessage(getString(R.string.alert_message_delete_notes,
-                                             mNotesListAdapter.getSelectedCount()));
-                    builder.setPositiveButton(android.R.string.ok,
-                                             new DialogInterface.OnClickListener() {
-                                                 public void onClick(DialogInterface dialog,
-                                                         int which) {
-                                                     batchDelete();
-                                                 }
-                                             });
-                    builder.setNegativeButton(android.R.string.cancel, null);
-                    builder.show();
-                    break;
-                case R.id.move:
-                    startQueryDestinationFolders();
-                    break;
-                default:
-                    return false;
+            int itemId = item.getItemId();
+            if (itemId == R.id.delete) {
+                deleteSelectedNotes();
+            } else if (itemId == R.id.restore) {
+                restoreSelectedNotes();
+            } else if (itemId == R.id.delete_forever) {
+                permanentlyDeleteSelectedNotes();
+            } else if (itemId == R.id.move) {
+                startQueryDestinationFolders();
+            } else {
+                return false;
             }
             return true;
         }
@@ -414,7 +448,8 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         mBackgroundQueryHandler.startQuery(FOLDER_NOTE_LIST_QUERY_TOKEN, null,
                 Notes.CONTENT_NOTE_URI, NoteItemData.PROJECTION, selection, new String[] {
                     String.valueOf(mCurrentFolderId)
-                }, NoteColumns.TYPE + " DESC," + NoteColumns.MODIFIED_DATE + " DESC");
+                }, NoteColumns.TYPE + " DESC," + NoteColumns.IS_PINNED + " DESC,"
+                        + NoteColumns.MODIFIED_DATE + " DESC");
     }
 
     private final class BackgroundQueryHandler extends AsyncQueryHandler {
@@ -469,41 +504,290 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         this.startActivityForResult(intent, REQUEST_CODE_NEW_NODE);
     }
 
-    private void batchDelete() {
-        new AsyncTask<Void, Void, HashSet<AppWidgetAttribute>>() {
-            protected HashSet<AppWidgetAttribute> doInBackground(Void... unused) {
-                HashSet<AppWidgetAttribute> widgets = mNotesListAdapter.getSelectedWidget();
-                if (!isSyncMode()) {
-                    // if not synced, delete notes directly
-                    if (DataUtils.batchDeleteNotes(mContentResolver, mNotesListAdapter
-                            .getSelectedItemIds())) {
-                    } else {
-                        Log.e(TAG, "Delete notes error, should not happens");
+    /**
+     * 批量删除：统一改为移入回收站，不再区分同步/非同步模式。
+     * 真正的物理删除只发生在回收站内的“彻底删除”或“清空回收站”。
+     *
+     * <p>先结束多选再弹确认框：在 ActionMode 存活期间启动对话框，
+     * 部分系统会残留底部分屏操作栏。</p>
+     */
+    private void deleteSelectedNotes() {
+        final HashSet<Long> ids = mNotesListAdapter.getSelectedItemIds();
+        final int count = ids.size();
+        final boolean[] confirmed = new boolean[] { false };
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(NotesListActivity.this);
+        builder.setTitle(getString(R.string.alert_title_delete));
+        builder.setIcon(android.R.drawable.ic_dialog_alert);
+        builder.setMessage(getString(R.string.alert_message_delete_notes, count));
+        builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                confirmed[0] = true;
+            }
+        });
+        builder.setNegativeButton(android.R.string.cancel, null);
+        // 对话框关闭后再结束多选：在 ActionMode 存活时弹窗，部分系统会在
+        // 对话框消失后重新显示底部分屏操作栏。
+        builder.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                // 等对话框窗口完全移除后再结束多选，避免系统恢复残留的 ActionMode 栏。
+                mNotesListView.postDelayed(new Runnable() {
+                    public void run() {
+                        finishActionModeIfNeeded();
+                        if (confirmed[0]) {
+                            moveNotesToTrash(ids, count);
+                        }
                     }
-                } else {
-                    // in sync mode, we'll move the deleted note into the trash
-                    // folder
-                    if (!DataUtils.batchMoveToFolder(mContentResolver, mNotesListAdapter
-                            .getSelectedItemIds(), Notes.ID_TRASH_FOLER)) {
-                        Log.e(TAG, "Move notes to trash folder error, should not happens");
-                    }
-                }
-                return widgets;
+                }, 150);
+            }
+        });
+        builder.show();
+    }
+
+    private void moveNotesToTrash(final HashSet<Long> ids, final int count) {
+        new AsyncTask<Void, Void, Boolean>() {
+            protected Boolean doInBackground(Void... unused) {
+                return DataUtils.moveNotesToTrash(mContentResolver, ids);
             }
 
             @Override
-            protected void onPostExecute(HashSet<AppWidgetAttribute> widgets) {
-                if (widgets != null) {
-                    for (AppWidgetAttribute widget : widgets) {
-                        if (widget.widgetId != AppWidgetManager.INVALID_APPWIDGET_ID
-                                && widget.widgetType != Notes.TYPE_WIDGET_INVALIDE) {
-                            updateWidget(widget.widgetId, widget.widgetType);
-                        }
-                    }
+            protected void onPostExecute(Boolean moved) {
+                if (Boolean.TRUE.equals(moved)) {
+                    Toast.makeText(NotesListActivity.this,
+                            getString(R.string.info_notes_moved_to_trash, count),
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(NotesListActivity.this,
+                            R.string.error_operation_failed, Toast.LENGTH_SHORT).show();
                 }
-                mModeCallBack.finishActionMode();
+                startAsyncNotesListQuery();
             }
         }.execute();
+    }
+
+    /**
+     * 回收站内批量恢复：回到各自的原文件夹（不可用时回根目录）。
+     */
+    private void restoreSelectedNotes() {
+        final HashSet<Long> ids = mNotesListAdapter.getSelectedItemIds();
+        finishActionModeIfNeeded();
+        restoreNotes(ids);
+    }
+
+    private void restoreNotes(final HashSet<Long> ids) {
+        final int count = ids.size();
+        new AsyncTask<Void, Void, Boolean>() {
+            protected Boolean doInBackground(Void... unused) {
+                return DataUtils.restoreNotesFromTrash(mContentResolver, ids);
+            }
+
+            @Override
+            protected void onPostExecute(Boolean restored) {
+                if (Boolean.TRUE.equals(restored)) {
+                    Toast.makeText(NotesListActivity.this,
+                            getString(R.string.info_notes_restored, count),
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(NotesListActivity.this,
+                            R.string.error_operation_failed, Toast.LENGTH_SHORT).show();
+                }
+                startAsyncNotesListQuery();
+            }
+        }.execute();
+    }
+
+    /**
+     * 回收站内批量彻底删除：物理删除并刷新关联的桌面小部件。
+     */
+    private void permanentlyDeleteSelectedNotes() {
+        final HashSet<Long> ids = mNotesListAdapter.getSelectedItemIds();
+        final HashSet<AppWidgetAttribute> widgets = mNotesListAdapter.getSelectedWidget();
+        final int count = ids.size();
+        final boolean[] confirmed = new boolean[] { false };
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(NotesListActivity.this);
+        builder.setTitle(getString(R.string.alert_title_delete_forever));
+        builder.setIcon(android.R.drawable.ic_dialog_alert);
+        builder.setMessage(getString(R.string.alert_message_delete_forever, count));
+        builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                confirmed[0] = true;
+            }
+        });
+        builder.setNegativeButton(android.R.string.cancel, null);
+        builder.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                mNotesListView.postDelayed(new Runnable() {
+                    public void run() {
+                        finishActionModeIfNeeded();
+                        if (confirmed[0]) {
+                            permanentlyDeleteNotes(ids, widgets, count);
+                        }
+                    }
+                }, 150);
+            }
+        });
+        builder.show();
+    }
+
+    private void permanentlyDeleteNotes(final HashSet<Long> ids,
+            final HashSet<AppWidgetAttribute> widgets, final int count) {
+        new AsyncTask<Void, Void, Boolean>() {
+            protected Boolean doInBackground(Void... unused) {
+                return DataUtils.batchDeleteNotes(mContentResolver, ids);
+            }
+
+            @Override
+            protected void onPostExecute(Boolean deleted) {
+                if (Boolean.TRUE.equals(deleted)) {
+                    updateWidgets(widgets);
+                    Toast.makeText(NotesListActivity.this,
+                            getString(R.string.info_notes_deleted, count),
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(NotesListActivity.this,
+                            R.string.error_operation_failed, Toast.LENGTH_SHORT).show();
+                }
+                startAsyncNotesListQuery();
+            }
+        }.execute();
+    }
+
+    /**
+     * 清空回收站：先确认，再批量物理删除；删除完成后回到回收站空列表。
+     */
+    private void emptyTrash() {
+        final int count = mNotesListAdapter.getCount();
+        if (count <= 0) {
+            Toast.makeText(this, R.string.info_trash_already_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(getString(R.string.alert_title_empty_trash));
+        builder.setIcon(android.R.drawable.ic_dialog_alert);
+        builder.setMessage(getString(R.string.alert_message_empty_trash, count));
+        builder.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                emptyTrashConfirmed();
+            }
+        });
+        builder.setNegativeButton(android.R.string.cancel, null);
+        builder.show();
+    }
+
+    private void emptyTrashConfirmed() {
+        new AsyncTask<Void, Void, Boolean>() {
+            private HashSet<Long> mIds;
+            private HashSet<AppWidgetAttribute> mWidgets;
+            private int mCount;
+
+            protected Boolean doInBackground(Void... unused) {
+                mIds = DataUtils.getTrashedNoteIds(mContentResolver);
+                mWidgets = DataUtils.getFolderNoteWidget(mContentResolver, Notes.ID_TRASH_FOLER);
+                mCount = mIds.size();
+                if (mIds.isEmpty()) {
+                    return true;
+                }
+                return DataUtils.batchDeleteNotes(mContentResolver, mIds);
+            }
+
+            @Override
+            protected void onPostExecute(Boolean deleted) {
+                if (Boolean.TRUE.equals(deleted)) {
+                    updateWidgets(mWidgets);
+                    Toast.makeText(NotesListActivity.this,
+                            getString(R.string.info_trash_emptied, mCount),
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(NotesListActivity.this,
+                            R.string.error_operation_failed, Toast.LENGTH_SHORT).show();
+                }
+                startAsyncNotesListQuery();
+            }
+        }.execute();
+    }
+
+    /**
+     * 回收站内单击便签：弹出“恢复/彻底删除”二选一，避免误编辑回收站内容。
+     */
+    private void showTrashNoteDialog(final NoteItemData data) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle(DataUtils.getFormattedSnippet(data.getSnippet()));
+        builder.setItems(new String[] {
+                getString(R.string.menu_restore), getString(R.string.menu_delete_forever)
+        }, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                HashSet<Long> ids = new HashSet<Long>();
+                ids.add(data.getId());
+                if (which == 0) {
+                    restoreNotes(ids);
+                } else {
+                    AlertDialog.Builder confirm = new AlertDialog.Builder(NotesListActivity.this);
+                    confirm.setTitle(getString(R.string.alert_title_delete_forever));
+                    confirm.setIcon(android.R.drawable.ic_dialog_alert);
+                    confirm.setMessage(getString(R.string.alert_message_delete_forever, 1));
+                    confirm.setPositiveButton(android.R.string.ok,
+                            new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface dialog, int which) {
+                                    HashSet<Long> idSet = new HashSet<Long>();
+                                    idSet.add(data.getId());
+                                    permanentlyDeleteNotes(idSet, getWidgetsOf(data), 1);
+                                }
+                            });
+                    confirm.setNegativeButton(android.R.string.cancel, null);
+                    confirm.show();
+                }
+            }
+        });
+        builder.show();
+    }
+
+    private HashSet<AppWidgetAttribute> getWidgetsOf(NoteItemData data) {
+        HashSet<AppWidgetAttribute> widgets = new HashSet<AppWidgetAttribute>();
+        if (data.getWidgetId() != AppWidgetManager.INVALID_APPWIDGET_ID
+                && data.getWidgetType() != Notes.TYPE_WIDGET_INVALIDE) {
+            AppWidgetAttribute widget = new AppWidgetAttribute();
+            widget.widgetId = data.getWidgetId();
+            widget.widgetType = data.getWidgetType();
+            widgets.add(widget);
+        }
+        return widgets;
+    }
+
+    private void updateWidgets(HashSet<AppWidgetAttribute> widgets) {
+        if (widgets == null) {
+            return;
+        }
+        for (AppWidgetAttribute widget : widgets) {
+            if (widget.widgetId != AppWidgetManager.INVALID_APPWIDGET_ID
+                    && widget.widgetType != Notes.TYPE_WIDGET_INVALIDE) {
+                updateWidget(widget.widgetId, widget.widgetType);
+            }
+        }
+    }
+
+    private void finishActionModeIfNeeded() {
+        // 不能只依赖 isInChoiceMode：API 36 上可能已经回调过 onDestroyActionMode，
+        // 但分屏 ActionBar 仍残留；只要 ActionMode 实例还在就显式结束一次。
+        mModeCallBack.finishActionMode();
+    }
+
+    /**
+     * 兼容性处理：显式控制系统分屏操作栏的可见性。
+     *
+     * <p>Android 16 的 emulator 上，结束多选后 {@code split_action_bar} 偶尔
+     * 仍然可见并显示一个失效的删除按钮；这里通过系统资源 id 找到该容器并隐藏。
+     * 若系统没有该 id（不同 OEM 可能不同），方法直接返回，不影响正常流程。</p>
+     */
+    private void setSplitActionBarVisibility(int visibility) {
+        int id = getResources().getIdentifier("split_action_bar", "id", "android");
+        if (id == 0) {
+            return;
+        }
+        View bar = getWindow().getDecorView().findViewById(id);
+        if (bar != null) {
+            bar.setVisibility(visibility);
+        }
     }
 
     private void deleteFolder(long folderId) {
@@ -516,21 +800,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         ids.add(folderId);
         HashSet<AppWidgetAttribute> widgets = DataUtils.getFolderNoteWidget(mContentResolver,
                 folderId);
-        if (!isSyncMode()) {
-            // if not synced, delete folder directly
-            DataUtils.batchDeleteNotes(mContentResolver, ids);
-        } else {
-            // in sync mode, we'll move the deleted folder into the trash folder
-            DataUtils.batchMoveToFolder(mContentResolver, ids, Notes.ID_TRASH_FOLER);
-        }
-        if (widgets != null) {
-            for (AppWidgetAttribute widget : widgets) {
-                if (widget.widgetId != AppWidgetManager.INVALID_APPWIDGET_ID
-                        && widget.widgetType != Notes.TYPE_WIDGET_INVALIDE) {
-                    updateWidget(widget.widgetId, widget.widgetType);
-                }
-            }
-        }
+        // 文件夹删除保持原有语义：连同其下便签一起物理删除，不做回收站。
+        DataUtils.batchDeleteNotes(mContentResolver, ids);
+        updateWidgets(widgets);
     }
 
     private void openNode(NoteItemData data) {
@@ -546,24 +818,23 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         if (data.getId() == Notes.ID_CALL_RECORD_FOLDER) {
             mState = ListEditState.CALL_RECORD_FOLDER;
             mAddNewNote.setVisibility(View.GONE);
+            mTitleBar.setText(R.string.call_record_folder_name);
+        } else if (data.getId() == Notes.ID_TRASH_FOLER) {
+            mState = ListEditState.TRASH_FOLDER;
+            mAddNewNote.setVisibility(View.GONE);
+            mTitleBar.setText(R.string.trash_folder_name);
         } else {
             mState = ListEditState.SUB_FOLDER;
-        }
-        if (data.getId() == Notes.ID_CALL_RECORD_FOLDER) {
-            mTitleBar.setText(R.string.call_record_folder_name);
-        } else {
             mTitleBar.setText(data.getSnippet());
         }
         mTitleBar.setVisibility(View.VISIBLE);
+        // 新版系统会缓存选项菜单，切换文件夹后必须主动失效，否则仍显示根目录菜单。
+        invalidateOptionsMenu();
     }
 
     public void onClick(View v) {
-        switch (v.getId()) {
-            case R.id.btn_new_note:
-                createNewNote();
-                break;
-            default:
-                break;
+        if (v.getId() == R.id.btn_new_note) {
+            createNewNote();
         }
     }
 
@@ -672,13 +943,16 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 mState = ListEditState.NOTE_LIST;
                 startAsyncNotesListQuery();
                 mTitleBar.setVisibility(View.GONE);
+                invalidateOptionsMenu();
                 break;
             case CALL_RECORD_FOLDER:
+            case TRASH_FOLDER:
                 mCurrentFolderId = Notes.ID_ROOT_FOLDER;
                 mState = ListEditState.NOTE_LIST;
                 mAddNewNote.setVisibility(View.VISIBLE);
                 mTitleBar.setVisibility(View.GONE);
                 startAsyncNotesListQuery();
+                invalidateOptionsMenu();
                 break;
             case NOTE_LIST:
                 super.onBackPressed();
@@ -772,6 +1046,8 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             getMenuInflater().inflate(R.menu.sub_folder, menu);
         } else if (mState == ListEditState.CALL_RECORD_FOLDER) {
             getMenuInflater().inflate(R.menu.call_record_folder, menu);
+        } else if (mState == ListEditState.TRASH_FOLDER) {
+            getMenuInflater().inflate(R.menu.trash_folder, menu);
         } else {
             Log.e(TAG, "Wrong state:" + mState);
         }
@@ -780,40 +1056,29 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        switch (item.getItemId()) {
-            case R.id.menu_new_folder: {
-                showCreateOrModifyFolderDialog(true);
-                break;
-            }
-            case R.id.menu_export_text: {
-                exportNoteToText();
-                break;
-            }
-            case R.id.menu_sync: {
-                if (isSyncMode()) {
-                    if (TextUtils.equals(item.getTitle(), getString(R.string.menu_sync))) {
-                        GTaskSyncService.startSync(this);
-                    } else {
-                        GTaskSyncService.cancelSync(this);
-                    }
+        int itemId = item.getItemId();
+        if (itemId == R.id.menu_new_folder) {
+            showCreateOrModifyFolderDialog(true);
+        } else if (itemId == R.id.menu_export_text) {
+            exportNoteToText();
+        } else if (itemId == R.id.menu_sync) {
+            if (isSyncMode()) {
+                if (TextUtils.equals(item.getTitle(), getString(R.string.menu_sync))) {
+                    GTaskSyncService.startSync(this);
                 } else {
-                    startPreferenceActivity();
+                    GTaskSyncService.cancelSync(this);
                 }
-                break;
-            }
-            case R.id.menu_setting: {
+            } else {
                 startPreferenceActivity();
-                break;
             }
-            case R.id.menu_new_note: {
-                createNewNote();
-                break;
-            }
-            case R.id.menu_search:
-                onSearchRequested();
-                break;
-            default:
-                break;
+        } else if (itemId == R.id.menu_setting) {
+            startPreferenceActivity();
+        } else if (itemId == R.id.menu_new_note) {
+            createNewNote();
+        } else if (itemId == R.id.menu_search) {
+            onSearchRequested();
+        } else if (itemId == R.id.menu_empty_trash) {
+            emptyTrash();
         }
         return true;
     }
@@ -879,6 +1144,10 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     private class OnListItemClickListener implements OnItemClickListener {
 
         public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+            if (mSuppressClickAfterLongPress) {
+                mSuppressClickAfterLongPress = false;
+                return;
+            }
             if (view instanceof NotesListItem) {
                 NoteItemData item = ((NotesListItem) view).getItemData();
                 if (mNotesListAdapter.isInChoiceMode()) {
@@ -907,6 +1176,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                             openNode(item);
                         } else {
                             Log.e(TAG, "Wrong note type in SUB_FOLDER");
+                        }
+                        break;
+                    case TRASH_FOLDER:
+                        if (item.getType() == Notes.TYPE_NOTE) {
+                            showTrashNoteDialog(item);
                         }
                         break;
                     default:
@@ -940,7 +1214,24 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             mFocusNoteDataItem = ((NotesListItem) view).getItemData();
             if (mFocusNoteDataItem.getType() == Notes.TYPE_NOTE && !mNotesListAdapter.isInChoiceMode()) {
                 if (mNotesListView.startActionMode(mModeCallBack) != null) {
-                    mModeCallBack.onItemCheckedStateChanged(null, position, id, true);
+                    // 部分系统版本会异步回调 onCreateActionMode，而它内部的
+                    // setChoiceMode(true) 会清空选择，因此把首次选中延后到布局之后。
+                    final int adapterPosition = position - mNotesListView.getHeaderViewsCount();
+                    final long itemId = id;
+                    mSuppressClickAfterLongPress = true;
+                    mNotesListView.postDelayed(new Runnable() {
+                        public void run() {
+                            mSuppressClickAfterLongPress = false;
+                        }
+                    }, 700);
+                    mNotesListView.post(new Runnable() {
+                        public void run() {
+                            if (mNotesListAdapter.isInChoiceMode()) {
+                                mModeCallBack.onItemCheckedStateChanged(null, adapterPosition,
+                                        itemId, true);
+                            }
+                        }
+                    });
                     mNotesListView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                 } else {
                     Log.e(TAG, "startActionMode fails");
