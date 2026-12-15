@@ -80,6 +80,9 @@ public class NotesListAdapter extends CursorAdapter {
     public void setChoiceMode(boolean mode) {
         mSelectedIndex.clear();
         mChoiceMode = mode;
+        // 必须显式重绑：否则退出多选后当前可见行仍按旧的勾选状态绘制，
+        // 表现为返回后便签看起来还是被选中。
+        notifyDataSetChanged();
     }
 
     public void selectAll(boolean checked) {

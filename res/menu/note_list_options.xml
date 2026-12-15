@@ -24,6 +24,12 @@
         android:showAsAction="always|withText" />
 
     <item
+        android:id="@+id/pin"
+        android:title="@string/menu_pin"
+        android:icon="@drawable/ic_pin"
+        android:showAsAction="always|withText" />
+
+    <item
         android:id="@+id/delete"
         android:title="@string/menu_delete"
         android:icon="@drawable/menu_delete"

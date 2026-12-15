@@ -309,6 +309,48 @@ public class DataUtils {
     }
 
     /**
+     * 批量设置便签的置顶状态。文件夹与系统目录不参与置顶，
+     * 置顶只影响同一文件夹内部的排序。
+     *
+     * @param resolver 访问 NotesProvider 的 ContentResolver
+     * @param ids 待设置的便签 id 集合
+     * @param pinned true 置顶，false 取消置顶
+     * @return 提交成功（或无需处理）返回 true
+     */
+    public static boolean setNotesPinned(ContentResolver resolver, HashSet<Long> ids,
+            boolean pinned) {
+        if (ids == null || ids.isEmpty()) {
+            return true;
+        }
+
+        ArrayList<String> args = new ArrayList<String>();
+        String selection = buildIdSelection(ids, args)
+                + " AND " + NoteColumns.TYPE + "=" + Notes.TYPE_NOTE;
+
+        ArrayList<ContentProviderOperation> operationList = new ArrayList<ContentProviderOperation>();
+        Cursor cursor = resolver.query(Notes.CONTENT_NOTE_URI, new String[] {
+                NoteColumns.ID
+        }, selection, args.toArray(new String[args.size()]), null);
+        if (cursor == null) {
+            Log.e(TAG, "Query notes for pin failed");
+            return false;
+        }
+        try {
+            while (cursor.moveToNext()) {
+                ContentProviderOperation.Builder builder = ContentProviderOperation
+                        .newUpdate(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI,
+                                cursor.getLong(0)));
+                builder.withValue(NoteColumns.IS_PINNED, pinned ? 1 : 0);
+                builder.withValue(NoteColumns.LOCAL_MODIFIED, 1);
+                operationList.add(builder.build());
+            }
+        } finally {
+            cursor.close();
+        }
+        return applyOperations(resolver, operationList);
+    }
+
+    /**
      * 生成 "id IN (?,?,...)" 形式的 selection，并把参数按顺序填入 args。
      */
     private static String buildIdSelection(HashSet<Long> ids, ArrayList<String> args) {

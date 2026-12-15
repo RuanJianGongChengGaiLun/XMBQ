@@ -255,6 +255,12 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             } else {
                 getMenuInflater().inflate(R.menu.note_list_options, menu);
                 menu.findItem(R.id.delete).setOnMenuItemClickListener(this);
+                MenuItem pinMenu = menu.findItem(R.id.pin);
+                if (pinMenu != null) {
+                    pinMenu.setTitle(isFocusedNotePinned() ? R.string.menu_unpin
+                            : R.string.menu_pin);
+                    pinMenu.setOnMenuItemClickListener(this);
+                }
                 mMoveMenu = menu.findItem(R.id.move);
                 if (mFocusNoteDataItem.getParentId() == Notes.ID_CALL_RECORD_FOLDER
                         || DataUtils.getUserFolderCount(mContentResolver) == 0) {
@@ -371,6 +377,8 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             int itemId = item.getItemId();
             if (itemId == R.id.delete) {
                 deleteSelectedNotes();
+            } else if (itemId == R.id.pin) {
+                pinSelectedNotes();
             } else if (itemId == R.id.restore) {
                 restoreSelectedNotes();
             } else if (itemId == R.id.delete_forever) {
@@ -576,6 +584,38 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         final HashSet<Long> ids = mNotesListAdapter.getSelectedItemIds();
         finishActionModeIfNeeded();
         restoreNotes(ids);
+    }
+
+    private boolean isFocusedNotePinned() {
+        return mFocusNoteDataItem != null && mFocusNoteDataItem.isPinned();
+    }
+
+    /**
+     * 长按多选后批量置顶/取消置顶。目标状态取长按项的当前状态取反，
+     * 与编辑页原有的“再点一次即取消”语义保持一致。
+     */
+    private void pinSelectedNotes() {
+        final HashSet<Long> ids = mNotesListAdapter.getSelectedItemIds();
+        final boolean pinned = !isFocusedNotePinned();
+        finishActionModeIfNeeded();
+        new AsyncTask<Void, Void, Boolean>() {
+            protected Boolean doInBackground(Void... unused) {
+                return DataUtils.setNotesPinned(mContentResolver, ids, pinned);
+            }
+
+            @Override
+            protected void onPostExecute(Boolean done) {
+                if (Boolean.TRUE.equals(done)) {
+                    Toast.makeText(NotesListActivity.this,
+                            pinned ? R.string.note_pinned : R.string.note_unpinned,
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(NotesListActivity.this,
+                            R.string.error_operation_failed, Toast.LENGTH_SHORT).show();
+                }
+                startAsyncNotesListQuery();
+            }
+        }.execute();
     }
 
     private void restoreNotes(final HashSet<Long> ids) {
